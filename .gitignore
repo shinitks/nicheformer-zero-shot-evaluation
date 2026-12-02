@@ -1,0 +1,14 @@
+# Data, model weights, mean vectors, and cached embeddings
+*.h5ad
+*.h5
+*.tar.gz
+*.npy
+nicheformer_cache/
+data/
+*_analysis/
+
+# Notebook checkpoints and Python cache
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+.DS_Store
