@@ -440,10 +440,11 @@ def embed_nicheformer(
     assay_col: Optional[str] = None,
     tech_col: Optional[str] = None,
     obs_to_save: Optional[List[str]] = None,
-    batch_size: int = 32,
+    batch_size: int = 16,
     chunk_size: int = 1000,
     layer: int = -1,
     with_context: bool = False,
+    use_amp: bool = True,
 ) -> ad.AnnData:
     """Extract zero-shot 512-d Nicheformer embeddings and return an AnnData object."""
     if device is None:
@@ -473,20 +474,25 @@ def embed_nicheformer(
         chunk_size=chunk_size,
     )
 
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
     emb_batches: List[np.ndarray] = []
     model.eval()
-    with torch.no_grad():
+    amp_enabled = use_amp and device.type == "cuda"
+    with torch.inference_mode():
         for start in tqdm(range(0, adata.n_obs, batch_size), desc="Nicheformer inference"):
             end = min(start + batch_size, adata.n_obs)
             ids_t = torch.as_tensor(input_ids[start:end], dtype=torch.long, device=device)
             mask_t = torch.as_tensor(attention_mask[start:end], dtype=torch.bool, device=device)
-            emb = model.get_embeddings(
-                input_ids=ids_t,
-                attention_mask=mask_t,
-                layer=layer,
-                with_context=with_context,
-            )
-            emb_batches.append(emb.detach().cpu().numpy())
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_enabled):
+                emb = model.get_embeddings(
+                    input_ids=ids_t,
+                    attention_mask=mask_t,
+                    layer=layer,
+                    with_context=with_context,
+                )
+            emb_batches.append(emb.detach().float().cpu().numpy())
 
     embeddings = np.concatenate(emb_batches, axis=0).astype(np.float32)
 
@@ -526,47 +532,92 @@ def eval_scib_metrics(
     eval_adata.obs[batch_key] = eval_adata.obs[batch_key].astype(str).astype("category")
     eval_adata.obs[label_key] = eval_adata.obs[label_key].astype(str).astype("category")
 
-    results = scib.metrics.metrics(
-        eval_adata,
-        adata_int=eval_adata,
-        batch_key=batch_key,
-        label_key=label_key,
-        embed=embed,
-        isolated_labels_asw_=False,
-        silhouette_=True,
-        hvg_score_=False,
-        graph_conn_=True,
-        pcr_=False,
-        isolated_labels_f1_=False,
-        trajectory_=False,
-        nmi_=True,
-        ari_=True,
-        cell_cycle_=False,
-        kBET_=False,
-        ilisi_=False,
-        clisi_=False,
-    )
+    if eval_adata.obs[batch_key].nunique() < 2:
+        sc.pp.neighbors(eval_adata, use_rep=embed)
+        if "leiden" not in eval_adata.obs:
+            sc.tl.leiden(eval_adata, resolution=0.7)
+        nmi_score = float(scib.metrics.nmi(eval_adata, label_key, "leiden"))
+        ari_score = float(scib.metrics.ari(eval_adata, label_key, "leiden"))
+        asw_score = float(scib.metrics.silhouette(eval_adata, label_key, embed))
+        gconn_score = float(scib.metrics.graph_connectivity(eval_adata, label_key))
+        result_dict = {
+            "NMI_cluster/label": nmi_score,
+            "ARI_cluster/label": ari_score,
+            "ASW_label": asw_score,
+            "graph_conn": gconn_score,
+            "avg_bio": float(np.mean([nmi_score, ari_score, asw_score])),
+        }
+    else:
+        results = scib.metrics.metrics(
+            eval_adata,
+            adata_int=eval_adata,
+            batch_key=batch_key,
+            label_key=label_key,
+            embed=embed,
+            isolated_labels_asw_=False,
+            silhouette_=True,
+            hvg_score_=False,
+            graph_conn_=True,
+            pcr_=False,
+            isolated_labels_f1_=False,
+            trajectory_=False,
+            nmi_=True,
+            ari_=True,
+            cell_cycle_=False,
+            kBET_=False,
+            ilisi_=False,
+            clisi_=False,
+        )
 
-    result_dict = results[0].to_dict()
-    result_dict["avg_bio"] = float(
-        np.mean(
-            [
-                result_dict.get("NMI_cluster/label", np.nan),
-                result_dict.get("ARI_cluster/label", np.nan),
-                result_dict.get("ASW_label", np.nan),
-            ]
+        result_dict = results[0].to_dict()
+        result_dict["avg_bio"] = float(
+            np.mean(
+                [
+                    result_dict.get("NMI_cluster/label", np.nan),
+                    result_dict.get("ARI_cluster/label", np.nan),
+                    result_dict.get("ASW_label", np.nan),
+                ]
+            )
         )
-    )
-    result_dict["avg_batch"] = float(
-        np.mean(
-            [
-                result_dict.get("ASW_label/batch", np.nan),
-                result_dict.get("graph_conn", np.nan),
-            ]
+        result_dict["avg_batch"] = float(
+            np.mean(
+                [
+                    result_dict.get("ASW_label/batch", np.nan),
+                    result_dict.get("graph_conn", np.nan),
+                ]
+            )
         )
-    )
+
     return {
         k: float(v)
         for k, v in result_dict.items()
         if isinstance(v, (int, float, np.floating, np.integer)) and not np.isnan(v)
     }
+
+
+def compute_umap(
+    adata: ad.AnnData,
+    use_rep: Optional[str] = "X",
+    random_state: int = 0,
+) -> None:
+    """Compute neighbors + UMAP while preventing Colab TensorFlow collisions in umap-learn."""
+    import sys
+    import scanpy as sc
+
+    sc.pp.neighbors(adata, use_rep=use_rep)
+    sys.modules.pop("umap.parametric_umap", None)
+    if "tensorflow" not in sys.modules:
+        sys.modules["tensorflow"] = None  # type: ignore[assignment]
+    try:
+        sc.tl.umap(adata, random_state=random_state)
+    except Exception:
+        from umap.umap_ import UMAP
+
+        if use_rep and use_rep in adata.obsm:
+            coords_in = np.asarray(adata.obsm[use_rep])
+        elif "X_pca" in adata.obsm:
+            coords_in = np.asarray(adata.obsm["X_pca"])
+        else:
+            coords_in = np.asarray(adata.X)
+        adata.obsm["X_umap"] = UMAP(random_state=random_state).fit_transform(coords_in)
+

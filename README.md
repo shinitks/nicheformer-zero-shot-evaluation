@@ -53,9 +53,9 @@ Model weights (`theislab/Nicheformer`), `model.h5ad`, and official `technology_m
 
 ## Datasets
 
-- **Developing fetal lung (Visium + Xenium)**: Processed subset from [Figshare (`28356116`)](https://figshare.com/articles/dataset/_Evaluation_Processed_Multi-modal_Developing_Fetal_Lung_Data_Subset_Visium_Xenium_/28356116), from [Quach et al., 2024](https://www.nature.com/articles/s41467-024-50281-5). Notebook 01 includes an optional download cell.
-- **Human prostate cancer, FFPE (Visium)**: `Visium_FFPE_Human_Prostate_Cancer.h5ad` with pathologist spot annotations (place in `data/` or the working directory before running Notebook 02).
-- **Human prostate acinar cell carcinoma, FFPE (Visium)**: Public 10x Genomics dataset (`filtered_feature_bc_matrix.h5`, `spatial.tar.gz`, and Space Ranger clustering `analysis.tar.gz`). Notebook 03 includes an optional download cell.
+- **Developing fetal lung (Visium + Xenium)**: Processed subset from [Figshare (`28356116`)](https://figshare.com/articles/dataset/_Evaluation_Processed_Multi-modal_Developing_Fetal_Lung_Data_Subset_Visium_Xenium_/28356116), from [Quach et al., 2024](https://www.nature.com/articles/s41467-024-50281-5). Notebook 01 automatically downloads it on first run.
+- **Human prostate cancer, FFPE (Visium)**: Notebook 02 automatically downloads the public 10x Genomics release (`Visium_FFPE_Human_Prostate_Cancer_filtered_feature_bc_matrix.h5`, `_spatial.tar.gz`, and `_analysis.tar.gz`) into `data/prostate_cancer/` using Space Ranger `graphclust` clusters as proxy reference labels, or uses a custom `Visium_FFPE_Human_Prostate_Cancer.h5ad` with pathologist `Pathology` annotations if placed in `data/`.
+- **Human prostate acinar cell carcinoma, FFPE (Visium)**: Public 10x Genomics dataset (`filtered_feature_bc_matrix.h5`, `spatial.tar.gz`, and Space Ranger clustering `analysis.tar.gz`). Notebook 03 automatically downloads and extracts it into `data/prostate_acinar/`.
 
 ## Acknowledgements
 
