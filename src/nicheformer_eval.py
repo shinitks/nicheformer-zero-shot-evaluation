@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import gc
+import shutil
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import anndata as ad
 import numba
@@ -71,6 +72,45 @@ AVAILABLE_TECH_MEANS = {
     "xenium": "xenium_mean_script.npy",
 }
 
+_DEFAULT_HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "*/*",
+}
+
+
+def download_file(
+    urls: Union[str, Sequence[str]],
+    dest_path: Union[str, Path],
+    timeout: int = 120,
+) -> Path:
+    """Download a file from one or more candidate URLs using browser headers."""
+    dest = Path(dest_path)
+    if dest.exists() and dest.stat().st_size > 0:
+        return dest
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    url_list = [urls] if isinstance(urls, str) else list(urls)
+    tmp_path = dest.with_name(f"{dest.name}.part")
+    last_err: Optional[Exception] = None
+
+    for url in url_list:
+        try:
+            print(f"Downloading {dest.name} from {url} ...")
+            req = urllib.request.Request(url, headers=_DEFAULT_HTTP_HEADERS)
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f, length=1024 * 1024)
+            tmp_path.replace(dest)
+            return dest
+        except Exception as exc:
+            last_err = exc
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+
+    raise RuntimeError(f"Failed to download {dest.name}: {last_err}")
+
 
 def download_technology_mean(
     tech_name: str,
@@ -89,10 +129,8 @@ def download_technology_mean(
     cache_path = Path(cache_dir)
     cache_path.mkdir(parents=True, exist_ok=True)
     local_file = cache_path / AVAILABLE_TECH_MEANS[key]
-    if not local_file.exists():
-        url = f"{MODEL_MEANS_BASE_URL}/{AVAILABLE_TECH_MEANS[key]}"
-        print(f"Downloading {AVAILABLE_TECH_MEANS[key]} from {url} ...")
-        urllib.request.urlretrieve(url, local_file)
+    url = f"{MODEL_MEANS_BASE_URL}/{AVAILABLE_TECH_MEANS[key]}"
+    download_file(url, local_file)
 
     mean_vec = np.load(local_file).astype(np.float32)
     mean_vec = np.nan_to_num(mean_vec, nan=1.0, posinf=1.0, neginf=1.0)
